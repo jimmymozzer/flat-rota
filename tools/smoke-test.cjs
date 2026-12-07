@@ -43,6 +43,26 @@ const { chromium } = require('playwright');
   await A.getByText('Clean behind the fridge').click(); await A.waitForTimeout(200);
   await A.getByText('Remove job').click(); await A.waitForTimeout(800);
   console.log('after remove custom:', db.custom.length, 'ticks:', Object.keys(db.ticks));
+  // tick a job in a future week: it should move into this week, ticked, and leave that week
+  await A.getByLabel('Next week').click(); await A.waitForTimeout(300);
+  await A.getByLabel('Next week').click(); await A.waitForTimeout(300);
+  const label = await A.locator('button[aria-label^="Tick "]').first().getAttribute('aria-label');
+  const job = label.slice(5);
+  const before = await A.getByLabel(label, { exact: true }).count();
+  await A.getByLabel(label, { exact: true }).first().click(); await A.waitForTimeout(600);
+  const early = Object.keys(db.ticks).filter(k => k.includes('_early_'));
+  console.log('early job:', job, 'keys:', early);
+  console.log('now on this week:', await A.getByText('This week',{exact:true}).count() > 0, 'in 2 weeks label:', await A.getByText('In 2 weeks').count());
+  console.log('shows as done early:', await A.getByText(/early, was due/).count());
+  await A.locator('div.fixed.bottom-0').getByRole('button',{name:'20',exact:true}).click(); await A.waitForTimeout(500);
+  console.log('dur keys:', Object.keys(db.ticks).filter(k=>k.includes('_dur_')));
+  await A.getByLabel('Next week').click(); await A.getByLabel('Next week').click(); await A.waitForTimeout(300);
+  console.log('future week tick boxes for job before/after:', before, await A.getByLabel(label, { exact: true }).count());
+  await A.getByLabel('Previous week').click(); await A.getByLabel('Previous week').click(); await A.waitForTimeout(300);
+  await A.getByLabel('Untick ' + job, { exact: true }).last().click(); await A.waitForTimeout(600);
+  console.log('after untick early keys:', Object.keys(db.ticks).filter(k => k.includes('_early_')));
+  await A.getByLabel('Next week').click(); await A.getByLabel('Next week').click(); await A.waitForTimeout(300);
+  console.log('back in future week:', await A.getByLabel(label, { exact: true }).count());
   // shopping list
   await A.getByRole('button',{name:'Shopping',exact:true}).click(); await A.waitForTimeout(300);
   for (const it of ['2 pints milk','Cat litter','Bin bags']) { await A.getByLabel('New shopping item').fill(it); await A.getByRole('button',{name:'Add',exact:true}).click(); await A.waitForTimeout(300); }

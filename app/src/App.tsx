@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ChevronDown, AlertTriangle, Lightbulb, RotateCcw, Cloud, CloudOff, Loader2 } from "lucide-react";
 import { TASKS, FREQ_LABEL, Task } from "./tasks";
-import { withLegacy, carriedOver, dutiesFor, dutiesWithTicked, Duty, nextDue, ownerFor, Tick, weekId, weekIndexOf, weekIndexOfId, weekLabel } from "./schedule";
+import { withLegacy, carriedOver, dutiesFor, dutiesWithTicked, Duty, earlyKey, nextDue, ownerFor, Tick, weekId, weekIndexOf, weekIndexOfId, weekLabel } from "./schedule";
 import { useMe, useRotaStore, SyncStatus, Custom } from "./store";
 import { Shopping } from "./Shopping";
 import { durKey, effectiveMinutes, parseDurations, TIME_CHOICES } from "./timing";
@@ -65,7 +65,14 @@ export default function App() {
     : []), [week, current, ticks, durs, customDuties]);
 
   const toggle = (d: Duty) => {
-    if (!canEdit || d.week > current) return;
+    if (!canEdit) return;
+    if (d.week > current) {
+      // Done early: bring this occurrence into the current week, ticked, and show it there.
+      const key = earlyKey(current, d.week, d.task.id);
+      setTick(key, { by: me ?? d.owner, at: new Date().toISOString() });
+      setWeek(current); setJustTicked(key);
+      return;
+    }
     const cur = ticks[d.key];
     if (cur?.legacy) {
       // Unticking one part of an old combined job: keep the other parts ticked as their own ticks.
@@ -229,7 +236,7 @@ export default function App() {
               <Section title={week > current ? "Coming up" : "Outstanding"} note={`${todo.length} task${todo.length === 1 ? "" : "s"}`}>
                 {todo.map((d) => (
                   <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} timing={rowTiming(d)} onRemove={() => d.task.custom && deleteCustom(d.task.custom.id)} onToggle={() => toggle(d)}
-                    open={open === d.key} onOpen={() => setOpen(open === d.key ? null : d.key)} canTick={canEdit && week <= current} />
+                    open={open === d.key} onOpen={() => setOpen(open === d.key ? null : d.key)} canTick={canEdit} />
                 ))}
               </Section>
             )}
@@ -330,7 +337,7 @@ function TaskRow({ d, tick, names, late, onToggle, open, onOpen, canTick, extra,
             </div>
             <div className="mt-1 text-[12px]">
               {isDone ? (
-                <span className="text-[#6B655C]">Done by <b style={{ color: PC[tick!.by] }}>{names[tick!.by]}</b>{tick!.at ? ` · ${fmtWhen(tick!.at)}` : ""}</span>
+                <span className="text-[#6B655C]">Done by <b style={{ color: PC[tick!.by] }}>{names[tick!.by]}</b>{tick!.at ? ` · ${fmtWhen(tick!.at)}` : ""}{d.pulledFrom !== undefined ? ` · early, was due ${weekLabel(d.pulledFrom)}` : ""}</span>
               ) : (
                 <span className="inline-block px-1.5 py-0.5 font-semibold" style={{ background: soft, color: d.anyone ? "#1E1C19" : col }}>
                   {d.anyone ? "Either of you" : t.fixed !== undefined ? `Always ${names[d.owner]}'s` : t.custom ? `For ${names[d.owner]}` : `${names[d.owner]}'s turn`}{late ? ` · from ${weekLabel(d.week)}` : ""}
