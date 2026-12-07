@@ -3,6 +3,7 @@ import { Check, ChevronLeft, ChevronRight, ChevronDown, AlertTriangle, Lightbulb
 import { TASKS, FREQ_LABEL, Task } from "./tasks";
 import { withLegacy, carriedOver, dutiesFor, dutiesWithTicked, Duty, earlyKey, nextDue, ownerFor, Tick, weekId, weekIndexOf, weekIndexOfId, weekLabel } from "./schedule";
 import { useMe, useRotaStore, SyncStatus, Custom } from "./store";
+import { Shopping } from "./Shopping";
 import { durKey, effectiveMinutes, parseDurations, TIME_CHOICES } from "./timing";
 
 const PC = ["#1F6F6B", "#C4572A"]; // person colours
@@ -36,10 +37,10 @@ function sundayNote(): string {
   return `Aim: done by Sunday evening · ${left} days to go`;
 }
 
-type View = "week" | "balance" | "setup";
+type View = "week" | "shop" | "balance" | "setup";
 
 export default function App() {
-  const { ticks: rawTicks, config, status, setTick, saveConfig, submitCode, codeError, forget, custom, saveCustom, deleteCustom } = useRotaStore();
+  const { code, ticks: rawTicks, config, status, setTick, saveConfig, submitCode, codeError, forget, custom, saveCustom, deleteCustom } = useRotaStore();
   const ticks = useMemo(() => withLegacy(rawTicks), [rawTicks]);
   const durs = useMemo(() => parseDurations(rawTicks), [rawTicks]);
   const effMins = (t: Task) => t.custom
@@ -141,11 +142,11 @@ export default function App() {
           <SyncPill status={status} />
         </header>
 
-        <nav className="mt-5 grid grid-cols-3 border border-[#1E1C19] text-[13px] font-semibold">
-          {(["week", "balance", "setup"] as View[]).map((v, i) => (
+        <nav className="mt-5 grid grid-cols-4 border border-[#1E1C19] text-[13px] font-semibold leading-tight">
+          {(["week", "shop", "balance", "setup"] as View[]).map((v, i) => (
             <button key={v} onClick={() => setView(v)}
-              className={`py-2 ${i ? "border-l border-[#1E1C19]" : ""} ${view === v ? "bg-[#1E1C19] text-[#F3EFE6]" : "hover:bg-[#E8E2D5]"}`}>
-              {v === "week" ? "This week" : v === "balance" ? "Fair share" : "Setup & how-to"}
+              className={`px-1 py-2 ${i ? "border-l border-[#1E1C19]" : ""} ${view === v ? "bg-[#1E1C19] text-[#F3EFE6]" : "hover:bg-[#E8E2D5]"}`}>
+              {v === "week" ? "This week" : v === "shop" ? "Shopping" : v === "balance" ? "Fair share" : "Setup & how-to"}
             </button>
           ))}
         </nav>
@@ -255,6 +256,7 @@ export default function App() {
           </>
         )}
 
+        {view === "shop" && <Shopping code={code} names={names} me={me} canEdit={canEdit} />}
         {view === "balance" && <Balance current={current} ticks={ticks} names={names} effMins={effMins} customDuties={customDuties} />}
         {view === "setup" && <Setup names={names} saveConfig={saveConfig} me={me} setMe={setMe} current={current} status={status} canEdit={canEdit} forget={forget} effMins={effMins} />}
       </div>

@@ -9,7 +9,7 @@ const DEFAULT_NAMES: [string, string] = ["Jimmy", "Euan"];
 const CODE_KEY = "flat-rota-code";
 const POLL_MS = 15000;
 
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } });
+export const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } });
 
 function lsGet<T>(k: string, fallback: T): T {
   try { const v = localStorage.getItem(k); return v ? (JSON.parse(v) as T) : fallback; } catch { return fallback; }
@@ -18,7 +18,7 @@ function lsSet(k: string, v: unknown) {
   try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage unavailable */ }
 }
 
-async function sha256(s: string) {
+export async function sha256(s: string) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
 }
@@ -150,7 +150,7 @@ export function useRotaStore() {
     refresh(code);
   }, [code, refresh]);
 
-  return { ticks, config, status, setTick, saveConfig, submitCode, codeError, forget, custom, saveCustom, deleteCustom };
+  return { code, ticks, config, status, setTick, saveConfig, submitCode, codeError, forget, custom, saveCustom, deleteCustom };
 }
 
 export function useMe(): [0 | 1 | null, (v: 0 | 1 | null) => void] {

@@ -22,6 +22,8 @@ app/                  source: React 18 + TypeScript + Tailwind, bundled with Par
   src/store.ts        Supabase connection, flat code gate, live sync, one-off jobs
   src/config.ts       Supabase URL + publishable key (public by design)
   src/App.tsx         all UI
+  src/shop.ts         shopping list: own RPCs, own broadcast channel, kept apart from the rota store
+  src/Shopping.tsx    Shopping tab UI
 supabase/             SQL already run in the Supabase project (see "Database")
 tools/                smoke test (Playwright, mocked Supabase) and the balance search script
 ```
@@ -47,10 +49,12 @@ The browser only ever calls `security definer` functions that check the flat cod
 policies, so the tables can't be read directly. The flat code is stored only as a bcrypt hash and is
 never in the repo. The page asks for it once per phone and keeps it in localStorage.
 
-Tables: `rota_settings` (names, code hash), `rota_ticks` (key → by 0/1, at), `rota_custom` (one-off jobs).
-Functions: `rota_state`, `rota_tick`, `rota_names`, `rota_custom_save`, `rota_custom_delete`.
+Tables: `rota_settings` (names, code hash), `rota_ticks` (key → by 0/1, at), `rota_custom` (one-off jobs),
+`rota_shop` (shopping list).
+Functions: `rota_state`, `rota_tick`, `rota_names`, `rota_custom_save`, `rota_custom_delete`,
+`rota_shop_list`, `rota_shop_add`, `rota_shop_got`, `rota_shop_delete`, `rota_shop_clear`.
 
-`supabase/01-setup.sql` was run on 5 Nov 2026 and `supabase/02-one-off-jobs.sql` on 8 Nov. To change the flat code:
+`supabase/01-setup.sql` was run on 5 Nov 2026 and `supabase/02-one-off-jobs.sql` on 8 Nov. `supabase/03-shopping-list.sql` (Dec 2026) must be run before the Shopping tab works. To change the flat code:
 `update public.rota_settings set code_hash = extensions.crypt('NEWCODE', extensions.gen_salt('bf')) where id = 1;`
 
 ### Keys stored in `rota_ticks` (no schema change needed for these)
@@ -107,6 +111,9 @@ estimate everywhere, Fair share included.
   tiles, living area and hallway are mopped fortnightly (kitchen and living in alternate weeks).
   Each room is its own job.
 - Bins: no turn-taking; anyone taps "+ I took them down" per run (5 min each).
+- Shopping list (Dec 2026): its own tab. Anyone adds items (quantities typed in the name), each shows who
+  added it; tap to cross off (records who bought it); "Clear bought" hides crossed-off items but keeps them
+  90 days for the "Who's bought what" panel; the × deletes an unbought item outright.
 - One-off jobs: added from the week view, assigned to Jimmy, Euan or either; they carry over until done or removed.
 - Joni's jobs are always Jimmy's.
 - Dishes are off the rota: whoever didn't cook washes up.

@@ -1,9 +1,14 @@
 const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch();
-  const db = { names:['Jimmy','Euan'], ticks:{}, custom:[] };
+  const db = { names:['Jimmy','Euan'], ticks:{}, custom:[] }; let shop = [];
   const ctx = await b.newContext({ viewport:{width:390,height:844} });
   await ctx.route('https://krpkuwjptablxyoukrkv.supabase.co/**', r => { const fn=r.request().url().split('/rpc/')[1]; const body=r.request().postDataJSON()||{};
+    if(fn==='rota_shop_list') return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(shop)});
+    if(fn==='rota_shop_add') shop.push({id:body.p_id,name:body.p_name,added_by:body.p_by,got_by:null,got_at:null,cleared_at:null,at:new Date().toISOString()});
+    if(fn==='rota_shop_got') shop=shop.map(x=>x.id===body.p_id?{...x,got_by:body.p_got?body.p_by:null,got_at:body.p_got?new Date().toISOString():null}:x);
+    if(fn==='rota_shop_delete') shop=shop.filter(x=>!body.p_ids.includes(x.id));
+    if(fn==='rota_shop_clear') shop=shop.map(x=>body.p_ids.includes(x.id)&&x.got_at?{...x,cleared_at:new Date().toISOString()}:x);
     if(fn==='rota_state') return r.fulfill({status:200,contentType:'application/json',body:JSON.stringify(db)});
     if(fn==='rota_tick'){ if(body.p_by===null) delete db.ticks[body.p_key]; else db.ticks[body.p_key]={by:body.p_by,at:new Date().toISOString()}; }
     if(fn==='rota_custom_save'){ db.custom=db.custom.filter(c=>c.id!==body.p_id); db.custom.push({id:body.p_id,week:body.p_week,name:body.p_name,owner:body.p_owner,minutes:body.p_minutes}); }
@@ -58,5 +63,17 @@ const { chromium } = require('playwright');
   console.log('after untick early keys:', Object.keys(db.ticks).filter(k => k.includes('_early_')));
   await A.getByLabel('Next week').click(); await A.getByLabel('Next week').click(); await A.waitForTimeout(300);
   console.log('back in future week:', await A.getByLabel(label, { exact: true }).count());
+  // shopping list
+  await A.getByRole('button',{name:'Shopping',exact:true}).click(); await A.waitForTimeout(300);
+  for (const it of ['2 pints milk','Cat litter','Bin bags']) { await A.getByLabel('New shopping item').fill(it); await A.getByRole('button',{name:'Add',exact:true}).click(); await A.waitForTimeout(300); }
+  console.log('shop added:', shop.map(x=>x.name+'/'+x.added_by).join(', '));
+  await A.getByLabel('Got Cat litter').click(); await A.waitForTimeout(300);
+  await A.getByLabel('Remove Bin bags').click(); await A.waitForTimeout(300);
+  console.log('shop after got/remove:', JSON.stringify(shop.map(x=>[x.name,x.got_by])));
+  await A.getByText('Clear bought').click(); await A.waitForTimeout(300);
+  console.log('cleared kept for history:', shop.filter(x=>x.cleared_at).map(x=>x.name), 'Got section gone:', await A.getByText('Clear bought').count()===0);
+  await A.getByRole('button',{name:"Who's bought what"}).click(); await A.waitForTimeout(200);
+  console.log('history shows:', await A.locator('section li').allTextContents());
+  await A.screenshot({path:'/tmp/shop.png', fullPage:true});
   console.log('errors', errs); await b.close();
 })();
