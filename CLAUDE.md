@@ -19,6 +19,7 @@ app/                  source: React 18 + TypeScript + Tailwind, bundled with Par
   src/tasks.ts        every job: schedule, minutes estimate, kit, how-to steps, tips
   src/schedule.ts     week maths, who's turn it is, carried-over logic, legacy tick mapping
   src/timing.ts       logged job times (median of 2+ logs replaces the estimate)
+  src/custom.ts       jobs you add yourselves: one-off or repeating, due weeks, owners, carry-over
   src/store.ts        Supabase connection, flat code gate, live sync, one-off jobs
   src/config.ts       Supabase URL + publishable key (public by design)
   src/App.tsx         all UI
@@ -54,7 +55,9 @@ Tables: `rota_settings` (names, code hash), `rota_ticks` (key → by 0/1, at), `
 Functions: `rota_state`, `rota_tick`, `rota_names`, `rota_custom_save`, `rota_custom_delete`,
 `rota_shop_list`, `rota_shop_add`, `rota_shop_got`, `rota_shop_delete`, `rota_shop_clear`.
 
-`supabase/01-setup.sql` was run on 5 Nov 2026 and `supabase/02-one-off-jobs.sql` on 8 Nov. `supabase/03-shopping-list.sql` (Dec 2026) must be run before the Shopping tab works. To change the flat code:
+`supabase/01-setup.sql` was run on 5 Nov 2026 and `supabase/02-one-off-jobs.sql` on 8 Nov. `supabase/03-shopping-list.sql` (Dec 2026) must be run before the Shopping tab works. `supabase/04-repeating-jobs.sql`
+(Dec 2026, additive: `every`, `turns`, `until_week` on `rota_custom`) must be run before repeating jobs can be saved;
+one-offs keep working without it. To change the flat code:
 `update public.rota_settings set code_hash = extensions.crypt('NEWCODE', extensions.gen_salt('bf')) where id = 1;`
 
 ### Keys stored in `rota_ticks` (no schema change needed for these)
@@ -112,6 +115,11 @@ estimate everywhere, Fair share included.
   added it; tap to cross off (records who bought it); "Clear bought" hides crossed-off items but keeps them
   90 days for the "Who's bought what" panel; the × deletes an unbought item outright.
 - One-off jobs: added from the week view, assigned to Jimmy, Euan or either; they carry over until done or removed.
+- Jobs can also be added to a past week (Dec 2026): saved ticked as done by whoever did it, so they count for that
+  week in Fair share. "Put it on the rota from now on" adds a repeating job (weekly to every 12 weeks; take turns,
+  always one person, or either). From a past week the next one is due that week + the interval, but never before
+  this week, and with take-turns it goes to the other person. Stopping a repeating job sets `until_week` so earlier
+  weeks keep their ticks; Setup lists the repeating jobs with a Stop button.
 - Joni's jobs are always Jimmy's.
 - Dishes are off the rota: whoever didn't cook washes up.
 - The oven and freezer are first due in the week starting 4 Jan 2027, then every 12 weeks.
