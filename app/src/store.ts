@@ -23,7 +23,8 @@ export async function sha256(s: string) {
   return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
 }
 
-export type Custom = { id: string; week: string; name: string; owner: 0 | 1 | null; minutes: number };
+import type { Custom } from "./custom";
+export type { Custom } from "./custom";
 type State = { names: [string, string]; ticks: Record<string, Tick>; custom: Custom[] };
 
 async function fetchState(code: string): Promise<State> {
@@ -36,7 +37,8 @@ async function fetchState(code: string): Promise<State> {
   }
   const custom: Custom[] = Array.isArray(data?.custom) ? (data.custom as any[])
     .filter((c) => c && typeof c.id === "string" && typeof c.name === "string")
-    .map((c) => ({ id: c.id, week: String(c.week), name: c.name, owner: c.owner === 0 || c.owner === 1 ? c.owner : null, minutes: Number(c.minutes) || 15 }))
+    .map((c) => ({ id: c.id, week: String(c.week), name: c.name, owner: c.owner === 0 || c.owner === 1 ? c.owner : null, minutes: Number(c.minutes) || 15,
+      every: [1, 2, 4, 8, 12].includes(c.every) ? c.every : null, turns: c.turns === true, until: typeof c.until === "string" ? c.until : null }))
     : [];
   return { names, ticks, custom };
 }
@@ -133,12 +135,16 @@ export function useRotaStore() {
   const saveCustom = useCallback(async (c: Custom): Promise<string | null> => {
     if (!code) return "Not connected";
     setCustom((prev) => [...prev.filter((x) => x.id !== c.id), c]);
-    const { error } = await sb.rpc("rota_custom_save", { p_code: code, p_id: c.id, p_week: c.week, p_name: c.name, p_owner: c.owner, p_minutes: c.minutes });
+    const repeat = c.every !== null || c.until !== null;
+    // One-offs use the original six arguments, so they keep working before the repeating-jobs SQL is run.
+    const args = { p_code: code, p_id: c.id, p_week: c.week, p_name: c.name, p_owner: c.owner, p_minutes: c.minutes,
+      ...(repeat ? { p_every: c.every, p_turns: c.turns, p_until: c.until } : {}) };
+    const { error } = await sb.rpc("rota_custom_save", args);
     if (!error) notify();
     refresh(code);
     if (!error) return null;
     return /rota_custom_save|function|schema cache/i.test(error.message || "")
-      ? "The database needs the one-off jobs update first (the SQL Claude sent)."
+      ? (repeat ? "The database needs the repeating jobs update first (supabase/04-repeating-jobs.sql)." : "The database needs the one-off jobs update first (the SQL Claude sent).")
       : "Couldn't save the job. Check your connection and try again.";
   }, [code, refresh]);
 

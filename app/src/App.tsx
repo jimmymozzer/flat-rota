@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ChevronDown, AlertTriangle, Lightbulb, RotateCcw, Cloud, CloudOff, Loader2 } from "lucide-react";
 import { TASKS, FREQ_LABEL, Task } from "./tasks";
-import { withLegacy, carriedOver, dutiesFor, dutiesWithTicked, Duty, earlyKey, nextDue, ownerFor, Tick, weekId, weekIndexOf, weekIndexOfId, weekLabel } from "./schedule";
-import { useMe, useRotaStore, SyncStatus, Custom } from "./store";
+import { withLegacy, carriedOver, dutiesFor, dutiesWithTicked, Duty, earlyKey, nextDue, ownerFor, Tick, weekId, weekIndexOf, weekIndexOfId, weekLabel, weekStart } from "./schedule";
+import { useMe, useRotaStore, SyncStatus } from "./store";
+import { Custom, customCarried, customDutiesFor, customNext, newCustomId } from "./custom";
 import { Shopping } from "./Shopping";
 import { durKey, effectiveMinutes, parseDurations, TIME_CHOICES } from "./timing";
 
@@ -12,14 +13,6 @@ const NEUTRAL = "#6B655C";
 export const BIN_RUN_MINUTES = 5;
 const BINS = TASKS.find((t) => t.id === "bins")!;
 
-// A one-off job someone added, shaped like a rota job so it renders, ticks and logs time the same way.
-function customDuty(c: Custom): Duty {
-  const task: Task = {
-    id: `c-${c.id}`, name: c.name, area: "One-off", freq: 1, phase: 0, owner0: 0, minutes: c.minutes,
-    kit: [], steps: [], custom: { id: c.id, anyone: c.owner === null, weekId: c.week },
-  };
-  return { task, week: weekIndexOfId(c.week), owner: (c.owner ?? 0) as 0 | 1, key: `${c.week}_c-${c.id}`, anyone: c.owner === null };
-}
 function binRunsFor(ticks: Record<string, Tick>, week: number) {
   const id = weekId(week);
   const prefix = `${id}_binrun_`;
@@ -46,7 +39,7 @@ export default function App() {
   const effMins = (t: Task) => t.custom
     ? (durs.thisWeek[`${t.custom.weekId}_${t.id}`]?.mins ?? t.minutes)
     : effectiveMinutes(t.id, t.minutes, durs).mins;
-  const customDuties = useMemo(() => custom.map(customDuty), [custom]);
+  const customFor = (w: number) => customDutiesFor(custom, w, rawTicks);
   const withEff = (d: Duty): Duty => ({ ...d, task: { ...d.task, minutes: effMins(d.task) } });
   const [justTicked, setJustTicked] = useState<string | null>(null);
   const [me, setMe] = useMe();
@@ -59,10 +52,10 @@ export default function App() {
   const names = config.names;
   const canEdit = status === "live" || status === "offline";
 
-  const duties = useMemo(() => [...dutiesWithTicked(week, ticks), ...customDuties.filter((d) => d.week === week)].map(withEff), [week, ticks, durs, customDuties]);
+  const duties = useMemo(() => [...dutiesWithTicked(week, ticks), ...customFor(week)].map(withEff), [week, ticks, durs, custom]);
   const carried = useMemo(() => (week === current
-    ? [...carriedOver(current, ticks), ...customDuties.filter((d) => d.week < current && !ticks[d.key])].map(withEff)
-    : []), [week, current, ticks, durs, customDuties]);
+    ? [...carriedOver(current, ticks), ...customCarried(custom, current, ticks)].map(withEff)
+    : []), [week, current, ticks, durs, custom]);
 
   const toggle = (d: Duty) => {
     if (!canEdit) return;
@@ -93,7 +86,7 @@ export default function App() {
   const rowTiming = (d: Duty) => {
     const oneOff = !!d.task.custom;
     const est = oneOff
-      ? (custom.find((c) => `c-${c.id}` === d.task.id)?.minutes ?? d.task.minutes)
+      ? (custom.find((c) => c.id === d.task.custom!.id)?.minutes ?? d.task.minutes)
       : TASKS.find((t) => t.id === d.task.id)!.minutes;
     return {
       est, oneOff, fromLogs: oneOff ? 0 : effectiveMinutes(d.task.id, est, durs).fromLogs,
@@ -102,6 +95,38 @@ export default function App() {
       onLogTime: (m: number | null) => logTime(d, m),
       onSkip: () => setJustTicked(null),
     };
+  };
+
+  // Removing a one-off deletes it. Removing a repeating job stops it from this occurrence on
+  // (keeping this one if it's already ticked), so earlier weeks and Fair share stay as they were.
+  const stopCustom = (c: Custom, from: number) => {
+    const last = ticks[`${weekId(from)}_c-${c.id}`] ? from : from - 1;
+    if (last < weekIndexOfId(c.week)) deleteCustom(c.id);
+    else saveCustom({ ...c, until: weekId(last) });
+  };
+  const removeCustom = (d: Duty) => {
+    const c = custom.find((x) => x.id === d.task.custom?.id);
+    if (!c) return;
+    if (!c.every) deleteCustom(c.id); else stopCustom(c, d.week);
+  };
+  const addJob = async (j: NewJob): Promise<string | null> => {
+    const past = week < current;
+    const owner = past ? j.owner ?? me ?? 0 : j.owner;
+    const base = { name: j.name, minutes: j.minutes, until: null };
+    if (j.repeat) {
+      const r = j.repeat;
+      const first = past ? Math.max(week + r.every, current) : week;
+      const repOwner = r.who === "either" ? null : owner ?? me ?? 0;
+      // Taking turns after a past one: the other person does the next one.
+      const firstOwner = repOwner === null ? null : r.who === "turns" && past ? ((1 - repOwner) as 0 | 1) : repOwner;
+      if (!past) return saveCustom({ ...base, id: newCustomId(), week: weekId(week), owner: r.who === "either" ? null : owner, every: r.every, turns: r.who === "turns" });
+      const err = await saveCustom({ ...base, id: newCustomId(), week: weekId(first), owner: firstOwner, every: r.every, turns: r.who === "turns" });
+      if (err) return err;
+    }
+    const c: Custom = { ...base, id: newCustomId(), week: weekId(week), owner, every: null, turns: false };
+    const err = await saveCustom(c);
+    if (!err && past) setTick(`${weekId(week)}_c-${c.id}`, { by: owner ?? 0, at: new Date().toISOString() });
+    return err;
   };
 
   const runs = binRunsFor(ticks, week);
@@ -218,15 +243,14 @@ export default function App() {
                 open={open === "bins"} onOpen={() => setOpen(open === "bins" ? null : "bins")} />
             )}
 
-            {week === current && canEdit && (
-              <AddJob names={names} me={me} onAdd={(name, owner, minutes) =>
-                saveCustom({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), week: weekId(week), name, owner, minutes })} />
+            {week >= 0 && week <= current && canEdit && (
+              <AddJob key={week} names={names} me={me} past={week < current} weekText={weekLabel(week)} current={current} week={week} onAdd={addJob} />
             )}
 
             {carriedShown.length > 0 && (
               <Section title="Carried over" note="Not ticked when it was last due" tone="late">
                 {carriedShown.map((d) => (
-                  <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} late timing={rowTiming(d)} onRemove={() => d.task.custom && deleteCustom(d.task.custom.id)} onToggle={() => toggle(d)}
+                  <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} late timing={rowTiming(d)} onRemove={() => removeCustom(d)} onToggle={() => toggle(d)}
                     open={open === d.key} onOpen={() => setOpen(open === d.key ? null : d.key)} canTick={canEdit} />
                 ))}
               </Section>
@@ -235,7 +259,7 @@ export default function App() {
             {todo.length > 0 && (
               <Section title={week > current ? "Coming up" : "Outstanding"} note={`${todo.length} task${todo.length === 1 ? "" : "s"}`}>
                 {todo.map((d) => (
-                  <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} timing={rowTiming(d)} onRemove={() => d.task.custom && deleteCustom(d.task.custom.id)} onToggle={() => toggle(d)}
+                  <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} timing={rowTiming(d)} onRemove={() => removeCustom(d)} onToggle={() => toggle(d)}
                     open={open === d.key} onOpen={() => setOpen(open === d.key ? null : d.key)} canTick={canEdit} />
                 ))}
               </Section>
@@ -244,7 +268,7 @@ export default function App() {
             {done.length > 0 && (
               <Section title="Done" note={`${done.length}`}>
                 {done.map((d) => (
-                  <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} timing={rowTiming(d)} onRemove={() => d.task.custom && deleteCustom(d.task.custom.id)} onToggle={() => toggle(d)}
+                  <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} timing={rowTiming(d)} onRemove={() => removeCustom(d)} onToggle={() => toggle(d)}
                     open={open === d.key} onOpen={() => setOpen(open === d.key ? null : d.key)} canTick={canEdit} />
                 ))}
               </Section>
@@ -257,8 +281,8 @@ export default function App() {
         )}
 
         {view === "shop" && <Shopping code={code} names={names} me={me} canEdit={canEdit} />}
-        {view === "balance" && <Balance current={current} ticks={ticks} names={names} effMins={effMins} customDuties={customDuties} />}
-        {view === "setup" && <Setup names={names} saveConfig={saveConfig} me={me} setMe={setMe} current={current} status={status} canEdit={canEdit} forget={forget} effMins={effMins} />}
+        {view === "balance" && <Balance current={current} ticks={ticks} names={names} effMins={effMins} customFor={customFor} />}
+        {view === "setup" && <Setup names={names} saveConfig={saveConfig} me={me} setMe={setMe} current={current} status={status} canEdit={canEdit} forget={forget} effMins={effMins} custom={custom} onStop={(c) => stopCustom(c, current)} />}
       </div>
       {(() => {
         const d = [...duties, ...carried].find((x) => x.key === justTicked);
@@ -331,7 +355,7 @@ function TaskRow({ d, tick, names, late, onToggle, open, onOpen, canTick, extra,
             <div className="text-[11px] font-bold uppercase tracking-[0.1em] text-[#6B655C]">{t.area}</div>
             <div className={`text-[15px] font-semibold leading-snug ${isDone ? "text-[#6B655C] line-through decoration-2" : ""}`}>{t.name}</div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[12px] text-[#6B655C]">
-              {!t.custom && <><span>{FREQ_LABEL[t.freq]}</span><span>·</span></>}
+              {(!t.custom || t.custom.every) && <><span>{FREQ_LABEL[t.freq]}</span><span>·</span></>}
               <span>{timing.fromLogs ? `${t.minutes} min (your times)` : timing.oneOff && timing.logged !== undefined ? `${t.minutes} min` : `about ${t.minutes} min`}</span>
               {isDone && timing.logged !== undefined && <><span>·</span><span>took {timing.logged}</span></>}
             </div>
@@ -352,8 +376,8 @@ function TaskRow({ d, tick, names, late, onToggle, open, onOpen, canTick, extra,
       {isDone && canTick && open && <TimeLogger timing={timing} />}
       {open && (t.custom
         ? <div className="flex items-center justify-between border-t border-[#DDD6C8] px-4 py-2.5 text-[13px] text-[#6B655C]">
-            <span>One-off job you added.</span>
-            {onRemove && canTick && <button onClick={onRemove} className="font-semibold text-[#A9341F] underline underline-offset-2">Remove job</button>}
+            <span>{t.custom.every ? "Repeating job you added." : "One-off job you added."}</span>
+            {onRemove && canTick && <button onClick={onRemove} className="font-semibold text-[#A9341F] underline underline-offset-2">{t.custom.every ? (isDone ? "Stop repeating after this" : "Stop repeating") : "Remove job"}</button>}
           </div>
         : <HowTo t={t} />)}
     </div>
@@ -412,57 +436,92 @@ function BinRuns({ runs, names, me, canLog, onLog, onRemove, open, onOpen }: {
   );
 }
 
-function AddJob({ names, me, onAdd }: {
-  names: [string, string]; me: 0 | 1 | null; onAdd: (name: string, owner: 0 | 1 | null, minutes: number) => Promise<string | null>;
+type NewJob = { name: string; owner: 0 | 1 | null; minutes: number; repeat: null | { every: 1 | 2 | 4 | 8 | 12; who: "turns" | "same" | "either" } };
+
+// Adds a one-off job to the week on screen. In a past week it's logged as already done, by
+// whoever did it, so it counts for that week. Either way it can also be set to repeat from now on.
+function AddJob({ names, me, past, weekText, week, current, onAdd }: {
+  names: [string, string]; me: 0 | 1 | null; past: boolean; weekText: string; week: number; current: number; onAdd: (j: NewJob) => Promise<string | null>;
 }) {
   const [openForm, setOpenForm] = useState(false);
   const [name, setName] = useState("");
   const [owner, setOwner] = useState<0 | 1 | null>(null);
   const [mins, setMins] = useState(15);
+  const [repeat, setRepeat] = useState(false);
+  const [every, setEvery] = useState<1 | 2 | 4 | 8 | 12>(4);
+  const [who, setWho] = useState<"turns" | "same" | "either">("turns");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!openForm) {
     return (
-      <button onClick={() => { setOpenForm(true); setOwner(me); }}
-        className="mt-4 w-full border border-dashed border-[#1E1C19] bg-[#FBF9F4] py-2.5 text-[14px] font-semibold">+ Add a one-off job</button>
+      <button onClick={() => { setOpenForm(true); setOwner(past ? me ?? 0 : me); }}
+        className="mt-4 w-full border border-dashed border-[#1E1C19] bg-[#FBF9F4] py-2.5 text-[14px] font-semibold">{past ? "+ Add a job done that week" : "+ Add a one-off job"}</button>
     );
   }
   const chip = (active: boolean, color = "#1E1C19") => active
     ? { background: color, color: "white", border: `1px solid ${color}` }
     : { border: `1px solid ${color}`, color };
+  const first = past ? Math.max(week + every, current) : week;
+  const firstWho = who === "either" || owner === null ? "either of you" : names[who === "turns" && past ? 1 - owner : owner];
+  const nextText = past
+    ? `Next due ${first === current ? "this week" : `the week of ${weekStart(first).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })}`}, for ${firstWho}.`
+    : `First one is this week; ${every === 1 ? "then every week" : `then every ${every} weeks`}.`;
   return (
     <form className="mt-4 bg-[#FBF9F4] p-3 ring-1 ring-[#1E1C19]" onSubmit={async (e) => {
       e.preventDefault();
       if (!name.trim()) return;
       setBusy(true); setErr(null);
-      const res = await onAdd(name.trim(), owner, mins);
+      const res = await onAdd({ name: name.trim(), owner, minutes: mins, repeat: repeat ? { every, who } : null });
       setBusy(false);
-      if (res) setErr(res); else { setName(""); setOpenForm(false); }
+      if (res) setErr(res); else { setName(""); setRepeat(false); setOpenForm(false); }
     }}>
       <div className="flex items-baseline justify-between">
-        <span className="font-display text-[15px] font-bold">Add a one-off job</span>
+        <span className="font-display text-[15px] font-bold">{past ? `Add a job done ${weekText}` : "Add a one-off job"}</span>
         <button type="button" onClick={() => { setOpenForm(false); setErr(null); }} className="text-[12px] text-[#6B655C] underline underline-offset-2">Cancel</button>
       </div>
       <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus placeholder="e.g. Clean behind the fridge"
         className="mt-2 w-full border border-[#1E1C19] bg-white px-2.5 py-2 text-[15px] outline-none" />
-      <div className="mt-3 text-[12px] font-semibold text-[#6B655C]">Who's doing it?</div>
+      <div className="mt-3 text-[12px] font-semibold text-[#6B655C]">{past ? "Who did it?" : "Who's doing it?"}</div>
       <div className="mt-1 flex flex-wrap gap-1.5">
         {[0, 1].map((p) => (
           <button type="button" key={p} onClick={() => setOwner(p as 0 | 1)} className="px-3 py-1.5 text-[13px] font-semibold" style={chip(owner === p, PC[p])}>{names[p]}</button>
         ))}
-        <button type="button" onClick={() => setOwner(null)} className="px-3 py-1.5 text-[13px] font-semibold" style={chip(owner === null, NEUTRAL)}>Either of us</button>
+        {!past && <button type="button" onClick={() => setOwner(null)} className="px-3 py-1.5 text-[13px] font-semibold" style={chip(owner === null, NEUTRAL)}>Either of us</button>}
       </div>
-      <div className="mt-3 text-[12px] font-semibold text-[#6B655C]">Roughly how long?</div>
+      <div className="mt-3 text-[12px] font-semibold text-[#6B655C]">{past ? "Roughly how long did it take?" : "Roughly how long?"}</div>
       <div className="mt-1 flex flex-wrap gap-1.5">
         {[10, 15, 20, 30, 45, 60, 90].map((m) => (
           <button type="button" key={m} onClick={() => setMins(m)} className="min-w-[44px] px-2 py-1.5 text-[13px] font-semibold" style={chip(mins === m)}>{m}</button>
         ))}
       </div>
+      <label className="mt-3 flex items-center gap-2 text-[13px] font-semibold">
+        <input type="checkbox" checked={repeat} onChange={(e) => setRepeat(e.target.checked)} className="h-4 w-4 accent-[#1E1C19]" />
+        Put it on the rota from now on
+      </label>
+      {repeat && (
+        <div className="mt-2 border-l-2 border-[#1E1C19] pl-3">
+          <div className="text-[12px] font-semibold text-[#6B655C]">How often?</div>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {([1, 2, 4, 8, 12] as const).map((f) => (
+              <button type="button" key={f} onClick={() => setEvery(f)} className="px-2 py-1.5 text-[13px] font-semibold" style={chip(every === f)}>{FREQ_LABEL[f]}</button>
+            ))}
+          </div>
+          <div className="mt-3 text-[12px] font-semibold text-[#6B655C]">Whose job is it each time?</div>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {owner !== null && <button type="button" onClick={() => setWho("turns")} className="px-3 py-1.5 text-[13px] font-semibold" style={chip(who === "turns")}>Take turns</button>}
+            {owner !== null && <button type="button" onClick={() => setWho("same")} className="px-3 py-1.5 text-[13px] font-semibold" style={chip(who === "same", PC[owner])}>Always {names[owner]}</button>}
+            <button type="button" onClick={() => setWho("either")} className="px-3 py-1.5 text-[13px] font-semibold" style={chip(who === "either" || owner === null, NEUTRAL)}>Either of us</button>
+          </div>
+          <p className="mt-2 text-[12px] text-[#6B655C]">{nextText}</p>
+        </div>
+      )}
       {err && <p className="mt-2 text-[13px] font-semibold text-[#A9341F]">{err}</p>}
       <button disabled={busy || !name.trim()} className="mt-3 w-full bg-[#1E1C19] py-2.5 text-[14px] font-semibold text-[#F3EFE6] disabled:opacity-40">
-        {busy ? "Adding…" : "Add job"}
+        {busy ? "Adding…" : past ? "Add as done" : "Add job"}
       </button>
-      <p className="mt-2 text-[11px] text-[#6B655C]">It goes on this week's list. If it isn't done by Sunday, it moves to Carried over until someone ticks it or removes it. Once it's ticked, the time you log counts towards Fair share.</p>
+      <p className="mt-2 text-[11px] text-[#6B655C]">{past
+        ? `It goes on ${weekText}, ticked as done by whoever you picked, and its time counts towards Fair share for that week.`
+        : "It goes on this week's list. If it isn't done by Sunday, it moves to Carried over until someone ticks it or removes it. Once it's ticked, the time you log counts towards Fair share."}</p>
     </form>
   );
 }
@@ -521,10 +580,10 @@ function HowTo({ t }: { t: (typeof TASKS)[number] }) {
   );
 }
 
-function Balance({ current, ticks, names, effMins, customDuties }: { current: number; ticks: Record<string, Tick>; names: [string, string]; effMins: (t: Task) => number; customDuties: Duty[] }) {
+function Balance({ current, ticks, names, effMins, customFor }: { current: number; ticks: Record<string, Tick>; names: [string, string]; effMins: (t: Task) => number; customFor: (w: number) => Duty[] }) {
   const weeks = Array.from({ length: current + 1 }, (_, i) => current - i);
   const rows = weeks.map((w) => {
-    const ds = [...dutiesWithTicked(w, ticks), ...customDuties.filter((d) => d.week === w)].filter((d) => d.task.fixed === undefined);
+    const ds = [...dutiesWithTicked(w, ticks), ...customFor(w)].filter((d) => d.task.fixed === undefined);
     return {
       w,
       per: [0, 1].map((p) => {
@@ -590,9 +649,11 @@ function Balance({ current, ticks, names, effMins, customDuties }: { current: nu
   );
 }
 
-function Setup({ names, saveConfig, me, setMe, current, status, canEdit, forget, effMins }: {
+function Setup({ names, saveConfig, me, setMe, current, status, canEdit, forget, effMins, custom, onStop }: {
   names: [string, string]; saveConfig: (c: { names: [string, string] }) => void; me: 0 | 1 | null; setMe: (v: 0 | 1 | null) => void; current: number; status: SyncStatus; canEdit: boolean; forget: () => void; effMins: (t: Task) => number;
+  custom: Custom[]; onStop: (c: Custom) => void;
 }) {
+  const repeating = custom.filter((c) => c.every && customNext(c, current) >= 0);
   const [a, setA] = useState(names[0]);
   const [b, setB] = useState(names[1]);
   const dirty = a.trim() !== names[0] || b.trim() !== names[1];
@@ -661,6 +722,27 @@ function Setup({ names, saveConfig, me, setMe, current, status, canEdit, forget,
           </div>
         ))}
       </section>
+      {repeating.length > 0 && (
+        <section>
+          <h2 className="border-b border-[#1E1C19] pb-1 font-display text-[15px] font-bold uppercase tracking-[0.08em]">Jobs you added</h2>
+          <div className="mt-3 divide-y divide-[#DDD6C8] bg-[#FBF9F4] ring-1 ring-[#DDD6C8]">
+            {repeating.map((c) => {
+              const n = customNext(c, current);
+              const d = customDutiesFor([c], n)[0];
+              return (
+                <div key={c.id} className="flex items-center gap-2 px-3 py-2.5">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: d.anyone ? NEUTRAL : PC[d.owner] }} />
+                  <span className="flex-1">
+                    <span className="font-semibold">{c.name}</span>
+                    <span className="block text-[12px] text-[#6B655C]">{FREQ_LABEL[c.every!]} · {c.minutes} min · next {n === current ? "this week" : weekLabel(n)}, {d.anyone ? "either of you" : names[d.owner]}{c.turns && !d.anyone ? " (taking turns)" : ""}</span>
+                  </span>
+                  {canEdit && <button onClick={() => onStop(c)} className="text-[12px] font-semibold text-[#A9341F] underline underline-offset-2">Stop</button>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
       <p className="flex items-center gap-1.5 text-[12px] text-[#6B655C]"><RotateCcw size={12} />Rota started the week of 2 November 2026.</p>
       <button onClick={forget} className="text-[13px] underline underline-offset-2 text-[#6B655C]">Lock this phone (forget the flat code)</button>
     </div>

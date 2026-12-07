@@ -10,8 +10,8 @@ export type Task = {
   replaces?: string | string[]; // retired job(s) whose old tick also counts for this one
   alsoDue?: number[]; // extra weeks it is due outside its normal pattern
   until?: number; // retired after this week index (kept so old weeks still add up)
-  runsOnly?: boolean;
-  custom?: { id: string; anyone: boolean; weekId: string }; // a one-off job someone added // never ticked or assigned: logged per run by whoever does it
+  runsOnly?: boolean; // never ticked or assigned: logged per run by whoever does it
+  custom?: { id: string; anyone: boolean; weekId: string; every?: number | null }; // a job someone added (one-off or repeating)
   minutes: number;
   kit: string[];
   steps: string[];
