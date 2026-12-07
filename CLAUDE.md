@@ -69,6 +69,7 @@ one-offs keep working without it. To change the flat code:
 | `2026-11-02_dur_<taskId>_<mins>` | logged time for that job that week |
 | `2026-11-02_c-<customId>` | one-off job ticked |
 | `2026-11-02_bins` | legacy bins tick, counted as one run |
+| `2026-12-07_early_2026-12-21_hob2` | `hob2` due w/c 21 Dec, done early in w/c 7 Dec: shows and counts in 7 Dec, gone from 21 Dec |
 
 Live updates use a Supabase Realtime broadcast channel named from a hash of the flat code, with a
 15-second poll as backup. Free Supabase projects pause after about a week with no use.
@@ -86,6 +87,8 @@ occurrence. Extra fields:
 - `fixed: 0` means always Jimmy's and left out of the fair-share comparison (Joni's jobs)
 - `runsOnly: true` is bins: logged per run, never ticked or assigned
 
+Ticking a job in a future week pulls it into the current week as done (an `_early_` key); it keeps
+the owner of the occurrence it came from, and later weeks' rotation is unchanged. Unticking moves it back.
 Any current job ticked in a week shows in that week even if it isn't due then (`dutiesWithTicked`).
 Unticked jobs move to "Carried over" until ticked or until their next occurrence.
 

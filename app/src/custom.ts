@@ -1,7 +1,7 @@
 // Jobs the two of you add yourselves: one-offs (every = null) and repeating ones.
 // A repeating job is due in its start week and every `every` weeks after, until `until` (inclusive).
 import type { Task } from "./tasks";
-import { type Duty, type Tick, weekId, weekIndexOfId } from "./schedule";
+import { type Duty, type Tick, isPulled, pulledInto, weekId, weekIndexOfId } from "./schedule";
 
 export type Custom = {
   id: string; week: string; name: string; owner: 0 | 1 | null; minutes: number;
@@ -35,8 +35,17 @@ export function customDuty(c: Custom, idx: number): Duty {
   return { task, week: idx, owner: ownerAt(c, idx), key: `${weekId(idx)}_c-${c.id}`, anyone: c.owner === null };
 }
 
-export function customDutiesFor(customs: Custom[], idx: number): Duty[] {
-  return customs.filter((c) => customDue(c, idx)).map((c) => customDuty(c, idx));
+// Due that week, minus any occurrence done early in an earlier week, plus future occurrences
+// done early in this week (the _early_ ticks, same as the rota jobs).
+export function customDutiesFor(customs: Custom[], idx: number, ticks: Record<string, Tick> = {}): Duty[] {
+  const due = customs.filter((c) => customDue(c, idx) && !isPulled(idx, `c-${c.id}`, ticks)).map((c) => customDuty(c, idx));
+  const early = pulledInto(idx, ticks).flatMap(({ key, from, taskId }) => {
+    const c = customs.find((x) => `c-${x.id}` === taskId);
+    if (!c) return [];
+    const d = customDuty(c, from);
+    return [{ ...d, week: idx, key, pulledFrom: from }];
+  });
+  return [...due, ...early];
 }
 
 // One-offs carry over until ticked or removed. A repeating job carries over its most recent
@@ -50,7 +59,7 @@ export function customCarried(customs: Custom[], current: number, ticks: Record<
     if (c.every) { while (prev >= start && !customDue(c, prev)) prev--; if (prev < start) continue; }
     else prev = start;
     const d = customDuty(c, prev);
-    if (!ticks[d.key]) out.push(d);
+    if (!ticks[d.key] && !isPulled(prev, `c-${c.id}`, ticks)) out.push(d);
   }
   return out;
 }

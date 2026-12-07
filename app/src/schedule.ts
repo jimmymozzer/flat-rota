@@ -49,7 +49,8 @@ export function ownerFor(t: Task, idx: number): 0 | 1 {
   return ((((t.owner0 + occ) % 2) + 2) % 2) as 0 | 1;
 }
 
-export type Duty = { task: Task; week: number; owner: 0 | 1; key: string; anyone?: boolean };
+// pulledFrom: the future week this occurrence belonged to, when it was done early and brought into `week`.
+export type Duty = { task: Task; week: number; owner: 0 | 1; key: string; anyone?: boolean; pulledFrom?: number };
 
 export function tickKey(week: number, taskId: string) {
   return `${weekId(week)}_${taskId}`;
@@ -72,7 +73,7 @@ export function carriedOver(current: number, ticks: Record<string, Tick>): Duty[
     while (prev >= 0 && !isDue(t, prev)) prev--;
     if (prev < 0) continue;
     const key = tickKey(prev, t.id);
-    if (!ticks[key]) out.push({ task: t, week: prev, owner: ownerFor(t, prev), key });
+    if (!ticks[key] && !isPulled(prev, t.id, ticks)) out.push({ task: t, week: prev, owner: ownerFor(t, prev), key });
   }
   return out;
 }
@@ -107,9 +108,41 @@ export function weekIndexOfId(id: string): number {
 // Everything due in a week, plus any current job ticked that week even though it wasn't due
 // (e.g. done early, or done before its schedule changed), so the work still shows and counts.
 export function dutiesWithTicked(idx: number, ticks: Record<string, Tick>): Duty[] {
-  const due = dutiesFor(idx);
-  if (idx < 0) return due;
+  if (idx < 0) return [];
+  const due = dutiesFor(idx).filter((d) => !isPulled(idx, d.task.id, ticks));
   const extra = TASKS.filter((t) => !t.runsOnly && !isDue(t, idx) && !(t.until !== undefined && idx > t.until) && ticks[tickKey(idx, t.id)])
     .map((t) => ({ task: t, week: idx, owner: ownerFor(t, idx), key: tickKey(idx, t.id) }));
-  return [...due, ...extra];
+  const early = pulledInto(idx, ticks).flatMap(({ key, from, taskId }) => {
+    const t = TASKS.find((x) => x.id === taskId);
+    return t ? [{ task: t, week: idx, owner: ownerFor(t, from), key, pulledFrom: from }] : [];
+  });
+  return [...due, ...extra, ...early];
+}
+
+// Doing a future week's job early: ticking it writes
+//   <week it was done>_early_<week it was due>_<taskId>
+// so the job moves into the week it was done in (and counts there), and disappears from the
+// future week. Owners are worked out from the week number alone, so the rotation for later weeks
+// is unchanged; the job keeps the owner of the occurrence it came from. Unticking moves it back.
+const EARLY_RE = /^(\d{4}-\d{2}-\d{2})_early_(\d{4}-\d{2}-\d{2})_(.+)$/;
+
+export function earlyKey(doneWeek: number, dueWeek: number, taskId: string) {
+  return `${weekId(doneWeek)}_early_${weekId(dueWeek)}_${taskId}`;
+}
+
+function earlyTicks(ticks: Record<string, Tick>) {
+  const out: Array<{ key: string; done: number; from: number; taskId: string }> = [];
+  for (const k of Object.keys(ticks)) {
+    const m = EARLY_RE.exec(k);
+    if (m) out.push({ key: k, done: weekIndexOfId(m[1]), from: weekIndexOfId(m[2]), taskId: m[3] });
+  }
+  return out;
+}
+
+export function pulledInto(idx: number, ticks: Record<string, Tick>) {
+  return earlyTicks(ticks).filter((e) => e.done === idx);
+}
+
+export function isPulled(dueWeek: number, taskId: string, ticks: Record<string, Tick>) {
+  return earlyTicks(ticks).some((e) => e.from === dueWeek && e.taskId === taskId);
 }
