@@ -146,3 +146,16 @@ export function pulledInto(idx: number, ticks: Record<string, Tick>) {
 export function isPulled(dueWeek: number, taskId: string, ticks: Record<string, Tick>) {
   return earlyTicks(ticks).some((e) => e.from === dueWeek && e.taskId === taskId);
 }
+
+// A missed occurrence that has been overtaken: the same job (rota or repeating custom) was ticked
+// for a later occurrence, either in a later week or done early from a later week. Display only:
+// the old one stays unticked and earns no minutes, it's just greyed out instead of nagging.
+export function doneLater(taskId: string, week: number, ticks: Record<string, Tick>): boolean {
+  const suffix = `_${taskId}`;
+  for (const k of Object.keys(ticks)) {
+    const m = EARLY_RE.exec(k);
+    if (m) { if (m[3] === taskId && weekIndexOfId(m[2]) > week) return true; continue; }
+    if (k.length === 10 + suffix.length && k.endsWith(suffix) && weekIndexOfId(k.slice(0, 10)) > week) return true;
+  }
+  return false;
+}

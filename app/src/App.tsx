@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ChevronDown, AlertTriangle, Lightbulb, RotateCcw, Cloud, CloudOff, Loader2 } from "lucide-react";
 import { TASKS, FREQ_LABEL, Task } from "./tasks";
-import { withLegacy, carriedOver, dutiesFor, dutiesWithTicked, Duty, earlyKey, nextDue, ownerFor, Tick, weekId, weekIndexOf, weekIndexOfId, weekLabel, weekStart } from "./schedule";
+import { withLegacy, carriedOver, doneLater, dutiesFor, dutiesWithTicked, Duty, earlyKey, nextDue, ownerFor, Tick, weekId, weekIndexOf, weekIndexOfId, weekLabel, weekStart } from "./schedule";
 import { useMe, useRotaStore, SyncStatus } from "./store";
 import { Custom, customCarried, customDutiesFor, customNext, newCustomId } from "./custom";
 import { Shopping } from "./Shopping";
@@ -135,15 +135,19 @@ export default function App() {
     setTick(`${weekId(week)}_binrun_${Date.now().toString(36)}`, { by: me, at: new Date().toISOString() });
   };
   const show = (d: Duty) => filter === "all" || d.owner === filter;
-  const todo = duties.filter((d) => !ticks[d.key] && show(d)).sort((a, b) =>
+  // Missed in an earlier week, but the job has since been done again: greyed out, still unticked, no minutes.
+  const overtaken = (d: Duty) => !ticks[d.key] && d.week < current && doneLater(d.task.id, d.week, ticks);
+  const todoAll = duties.filter((d) => !ticks[d.key] && show(d)).sort((a, b) =>
     a.owner - b.owner || AREA_ORDER.indexOf(a.task.area) - AREA_ORDER.indexOf(b.task.area) || b.task.minutes - a.task.minutes);
+  const todo = todoAll.filter((d) => !overtaken(d));
   const done = duties.filter((d) => ticks[d.key] && show(d));
-  const carriedShown = carried.filter(show);
+  const carriedShown = carried.filter((d) => show(d) && !overtaken(d));
+  const doneSince = [...carried.filter(show), ...todoAll].filter(overtaken);
 
   const stats = [0, 1].map((p) => {
     const mine = duties.filter((d) => d.owner === p && d.task.fixed === undefined && !d.anyone);
     const doneMine = mine.filter((d) => ticks[d.key]);
-    const late = carried.filter((d) => d.owner === p && d.task.fixed === undefined && !d.anyone).length;
+    const late = carried.filter((d) => !overtaken(d) && d.owner === p && d.task.fixed === undefined && !d.anyone).length;
     return {
       total: mine.length, done: doneMine.length, late,
       mins: mine.reduce((s, d) => s + d.task.minutes, 0),
@@ -265,6 +269,15 @@ export default function App() {
               </Section>
             )}
 
+            {doneSince.length > 0 && (
+              <Section title="Missed, done since" note="Not counted">
+                {doneSince.map((d) => (
+                  <TaskRow key={d.key} d={d} tick={ticks[d.key]} names={names} faded timing={rowTiming(d)} onRemove={() => removeCustom(d)} onToggle={() => toggle(d)}
+                    open={open === d.key} onOpen={() => setOpen(open === d.key ? null : d.key)} canTick={canEdit} />
+                ))}
+              </Section>
+            )}
+
             {done.length > 0 && (
               <Section title="Done" note={`${done.length}`}>
                 {done.map((d) => (
@@ -333,15 +346,15 @@ function fmtWhen(iso: string) {
 
 type RowTiming = { est: number; oneOff?: boolean; fromLogs: number; logged?: number; prompt: boolean; onLogTime: (m: number | null) => void; onSkip: () => void };
 
-function TaskRow({ d, tick, names, late, onToggle, open, onOpen, canTick, extra, timing, onRemove }: {
-  d: Duty; tick?: Tick; names: [string, string]; late?: boolean; onToggle: () => void; open: boolean; onOpen: () => void; canTick: boolean; extra?: React.ReactNode; timing: RowTiming; onRemove?: () => void;
+function TaskRow({ d, tick, names, late, faded, onToggle, open, onOpen, canTick, extra, timing, onRemove }: {
+  d: Duty; tick?: Tick; names: [string, string]; late?: boolean; faded?: boolean; onToggle: () => void; open: boolean; onOpen: () => void; canTick: boolean; extra?: React.ReactNode; timing: RowTiming; onRemove?: () => void;
 }) {
   const t = d.task;
   const col = d.anyone ? NEUTRAL : PC[d.owner];
   const soft = d.anyone ? "#E8E2D5" : PC_SOFT[d.owner];
   const isDone = !!tick;
   return (
-    <div className={`bg-[#FBF9F4] ${late ? "ring-1 ring-[#A9341F]" : "ring-1 ring-[#DDD6C8]"}`} style={{ borderLeft: `5px solid ${col}` }}>
+    <div className={`bg-[#FBF9F4] ${late ? "ring-1 ring-[#A9341F]" : "ring-1 ring-[#DDD6C8]"} ${faded ? "opacity-50 grayscale" : ""}`} style={{ borderLeft: `5px solid ${col}` }}>
       <div className="flex items-stretch">
         <button aria-label={isDone ? `Untick ${t.name}` : `Tick ${t.name}`} onClick={onToggle} disabled={!canTick}
           className="grid w-14 shrink-0 place-items-center disabled:cursor-not-allowed">
@@ -362,6 +375,8 @@ function TaskRow({ d, tick, names, late, onToggle, open, onOpen, canTick, extra,
             <div className="mt-1 text-[12px]">
               {isDone ? (
                 <span className="text-[#6B655C]">Done by <b style={{ color: PC[tick!.by] }}>{names[tick!.by]}</b>{tick!.at ? ` · ${fmtWhen(tick!.at)}` : ""}{d.pulledFrom !== undefined ? ` · early, was due ${weekLabel(d.pulledFrom)}` : ""}</span>
+              ) : faded ? (
+                <span className="text-[#6B655C]">Missed {weekLabel(d.week)} ({d.anyone ? "either of you" : names[d.owner]}) · done again since · no minutes</span>
               ) : (
                 <span className="inline-block px-1.5 py-0.5 font-semibold" style={{ background: soft, color: d.anyone ? "#1E1C19" : col }}>
                   {d.anyone ? "Either of you" : t.fixed !== undefined ? `Always ${names[d.owner]}'s` : t.custom ? `For ${names[d.owner]}` : `${names[d.owner]}'s turn`}{late ? ` · from ${weekLabel(d.week)}` : ""}
