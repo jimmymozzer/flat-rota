@@ -91,6 +91,9 @@ Ticking a job in a future week pulls it into the current week as done (an `_earl
 the owner of the occurrence it came from, and later weeks' rotation is unchanged. Unticking moves it back.
 Any current job ticked in a week shows in that week even if it isn't due then (`dutiesWithTicked`).
 Unticked jobs move to "Carried over" until ticked or until their next occurrence.
+A missed (unticked) occurrence in a past week whose job has since been ticked for a later occurrence
+(rota or repeating custom job, including done early) is greyed out under "Missed, done since": still
+unticked, no minutes, and not counted as carried over (`doneLater` in `schedule.ts`). Display only.
 
 **Balancing:** after changing frequencies or minutes, re-pick the `owner0`/`phase` values so the two
 weekly loads stay close. `tools/balance-search.py` is the brute-force search used last time; it has the
